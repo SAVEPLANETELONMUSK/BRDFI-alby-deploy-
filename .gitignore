@@ -8,3 +8,5 @@ config/.env
 *.log
 .pytest_cache/
 *.backup
+
+.env.local
