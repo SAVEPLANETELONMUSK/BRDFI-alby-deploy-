@@ -1,4 +1,3 @@
-import sqlite3
 import secrets
 import hashlib
 import hmac
@@ -8,18 +7,14 @@ from pathlib import Path
 from flask import Flask, request, jsonify, render_template_string, redirect, url_for
 
 ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = ROOT / "database" / "brdfi.sqlite3"
 
-from database.db import initialize
+from database.db import initialize, connect_neon
 
 app = Flask(__name__)
 initialize()
 
 def connect_db():
-    db = sqlite3.connect(DB_PATH)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys = ON")
-    return db
+    return connect_neon()
 
 def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
@@ -45,7 +40,7 @@ def create_request():
             INSERT INTO donation_requests
             (request_code, purpose, decision_token_hash,
              recipient_token_hash)
-            VALUES (?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s) RETURNING id
         """, (
             code, purpose, token_hash(decision_token),
             token_hash(recipient_token)
@@ -54,8 +49,8 @@ def create_request():
         db.execute("""
             INSERT INTO request_events
             (request_id, event_type, event_details)
-            VALUES (?, 'created', 'Request created')
-        """, (cursor.lastrowid,))
+            VALUES (%s, 'created', 'Request created')
+        """, (cursor.fetchone()["id"],))
 
     return jsonify({
         "request_code": code,
@@ -77,7 +72,7 @@ def get_request(code):
                    selected_amount_usd_cents,
                    currency, status, created_at
             FROM donation_requests
-            WHERE request_code = ?
+            WHERE request_code = %s
         """, (code,)).fetchone()
 
     if row is None:
@@ -119,7 +114,7 @@ def decide_request(code):
         row = db.execute("""
             SELECT id, status, decision_token_hash
             FROM donation_requests
-            WHERE request_code = ?
+            WHERE request_code = %s
         """, (code,)).fetchone()
 
         if row is None:
@@ -140,14 +135,14 @@ def decide_request(code):
 
         db.execute("""
             UPDATE donation_requests
-            SET status = ?, selected_amount_usd_cents = ?
-            WHERE id = ?
+            SET status = %s, selected_amount_usd_cents = %s
+            WHERE id = %s
         """, (decision, amount, row["id"]))
 
         db.execute("""
             INSERT INTO request_events
             (request_id, event_type, event_details)
-            VALUES (?, ?, ?)
+            VALUES (%s, %s, %s)
         """, (
             row["id"],
             decision,
@@ -181,7 +176,7 @@ def create_payment_attempt(code):
             SELECT id, status, decision_token_hash,
                    selected_amount_usd_cents
             FROM donation_requests
-            WHERE request_code = ?
+            WHERE request_code = %s
         """, (code,)).fetchone()
 
         if row is None:
@@ -201,7 +196,7 @@ def create_payment_attempt(code):
 
         existing = db.execute("""
             SELECT id FROM payment_attempts
-            WHERE request_id = ?
+            WHERE request_id = %s
             AND payment_status IN ('pending', 'confirmed')
         """, (row["id"],)).fetchone()
 
@@ -214,19 +209,19 @@ def create_payment_attempt(code):
         cursor = db.execute("""
             INSERT INTO payment_attempts
             (request_id, network, asset, usd_amount_cents)
-            VALUES (?, ?, 'BTC', ?)
+            VALUES (%s, %s, 'BTC', %s) RETURNING id
         """, (
             row["id"],
             network,
             row["selected_amount_usd_cents"]
         ))
 
-        attempt_id = cursor.lastrowid
+        attempt_id = cursor.fetchone()["id"]
 
         db.execute("""
             INSERT INTO request_events
             (request_id, event_type, event_details)
-            VALUES (?, 'payment_pending', ?)
+            VALUES (%s, 'payment_pending', %s)
         """, (
             row["id"],
             f"{network} payment tracking record created; payment not verified"
@@ -260,7 +255,7 @@ def recipient_page(code):
             SELECT purpose, status, suggested_amount_usd_cents,
                    selected_amount_usd_cents, recipient_token_hash
             FROM donation_requests
-            WHERE request_code = ?
+            WHERE request_code = %s
         """, (code,)).fetchone()
 
     if row is None:
@@ -369,7 +364,7 @@ def recipient_decision(code):
         row = db.execute("""
             SELECT id, status, recipient_token_hash
             FROM donation_requests
-            WHERE request_code = ?
+            WHERE request_code = %s
         """, (code,)).fetchone()
 
         if row is None:
@@ -386,14 +381,14 @@ def recipient_decision(code):
 
         db.execute("""
             UPDATE donation_requests
-            SET status = ?, selected_amount_usd_cents = ?
-            WHERE id = ?
+            SET status = %s, selected_amount_usd_cents = %s
+            WHERE id = %s
         """, (decision, amount, row["id"]))
 
         db.execute("""
             INSERT INTO request_events
             (request_id, event_type, event_details)
-            VALUES (?, ?, ?)
+            VALUES (%s, %s, %s)
         """, (
             row["id"], decision,
             "Recipient selected " + decision

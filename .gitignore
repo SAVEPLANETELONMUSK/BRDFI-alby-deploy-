@@ -10,3 +10,5 @@ config/.env
 *.backup
 
 .env.local
+.neon
+node_modules/

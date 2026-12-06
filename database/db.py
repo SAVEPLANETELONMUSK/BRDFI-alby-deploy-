@@ -1,34 +1,45 @@
-import sqlite3
+import os
 from pathlib import Path
 
+import psycopg
+from psycopg.rows import dict_row
+from dotenv import load_dotenv
+
 ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = ROOT / "database" / "brdfi.sqlite3"
-SCHEMA_PATH = ROOT / "database" / "migrations" / "001_initial.sql"
+load_dotenv(ROOT / ".env.local")
+
+def connect_neon():
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL is missing from .env.local")
+
+    return psycopg.connect(
+        url,
+        connect_timeout=20,
+        row_factory=dict_row
+    )
 
 def initialize():
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    required = {
+        "platform_integrations",
+        "donation_requests",
+        "request_events",
+        "payment_attempts"
+    }
 
-    with sqlite3.connect(DB_PATH) as connection:
-        connection.execute("PRAGMA foreign_keys = ON")
-        schema = SCHEMA_PATH.read_text(encoding="utf-8")
-        connection.executescript(schema)
+    with connect_neon() as db:
+        rows = db.execute("""
+            SELECT table_name
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
+        """).fetchall()
 
-        columns = {
-            row[1] for row in connection.execute(
-                "PRAGMA table_info(donation_requests)"
+        existing = {row["table_name"] for row in rows}
+        missing = required - existing
+
+        if missing:
+            raise RuntimeError(
+                "Missing Neon tables: " + ", ".join(sorted(missing))
             )
-        }
 
-        for column in (
-            "decision_token_hash",
-            "recipient_token_hash"
-        ):
-            if column not in columns:
-                connection.execute(
-                    f"ALTER TABLE donation_requests ADD COLUMN {column} TEXT"
-                )
-
-    print("BRDFI database initialized.")
-
-if __name__ == "__main__":
-    initialize()
+    print("BRDFI Neon database ready.")
