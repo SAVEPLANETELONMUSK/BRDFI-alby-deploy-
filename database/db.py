@@ -13,8 +13,22 @@ def initialize():
         schema = SCHEMA_PATH.read_text(encoding="utf-8")
         connection.executescript(schema)
 
+        columns = {
+            row[1] for row in connection.execute(
+                "PRAGMA table_info(donation_requests)"
+            )
+        }
+
+        for column in (
+            "decision_token_hash",
+            "recipient_token_hash"
+        ):
+            if column not in columns:
+                connection.execute(
+                    f"ALTER TABLE donation_requests ADD COLUMN {column} TEXT"
+                )
+
     print("BRDFI database initialized.")
-    print(f"Database: {DB_PATH}")
 
 if __name__ == "__main__":
     initialize()
